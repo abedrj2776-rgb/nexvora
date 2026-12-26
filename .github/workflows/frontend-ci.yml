@@ -1,0 +1,61 @@
+name: NEXVORA frontend validation
+
+on:
+  push:
+    branches: [main, "fix/**"]
+    paths:
+      - "index.html"
+      - "manifest.webmanifest"
+      - "sw.js"
+      - ".github/workflows/frontend-ci.yml"
+  pull_request:
+    paths:
+      - "index.html"
+      - "manifest.webmanifest"
+      - "sw.js"
+      - ".github/workflows/frontend-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexvora-frontend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Parse every inline JavaScript block
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const { execFileSync } = require('node:child_process');
+          const html = fs.readFileSync('index.html', 'utf8');
+          const scripts = [...html.matchAll(/<script\\b[^>]*>([\\s\\S]*?)<\\/script>/gi)];
+          if (scripts.length === 0) throw new Error('No inline script blocks found');
+          scripts.forEach((match, index) => {
+            const file = `/tmp/nexvora-inline-${index}.js`;
+            fs.writeFileSync(file, match[1]);
+            execFileSync(process.execPath, ['--check', file], { stdio: 'inherit' });
+          });
+          console.log(`Validated ${scripts.length} inline JavaScript block(s).`);
+          NODE
+
+      - name: Validate required frontend assets
+        run: |
+          test -s index.html
+          test -s manifest.webmanifest
+          test -s sw.js
+          grep -q 'name' manifest.webmanifest
+          grep -q 'serviceWorker' index.html
